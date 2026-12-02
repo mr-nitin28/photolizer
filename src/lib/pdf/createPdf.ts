@@ -1,18 +1,18 @@
 import { PDFDocument } from "pdf-lib";
+import { mmToPt, PRINT_DPI } from "@/lib/layout/layoutMath";
 
-interface CreatePdfOptions {
+export interface CreatePdfOptions {
   paperWidthMm?: number;
   paperHeightMm?: number;
   isA4?: boolean;
 }
 
 export async function createPdf(
-  layoutImageBuffer: Buffer, 
+  layoutImageBuffer: Buffer,
   options: CreatePdfOptions | boolean = true
 ): Promise<Buffer> {
   const pdfDoc = await PDFDocument.create();
-  
-  // Need to detect if it's png or jpg
+
   let image;
   try {
     image = await pdfDoc.embedPng(layoutImageBuffer);
@@ -20,26 +20,34 @@ export async function createPdf(
     image = await pdfDoc.embedJpg(layoutImageBuffer);
   }
 
-  // 1 mm = 72 / 25.4 points ≈ 2.83464567 points
-  const mmToPt = (mm: number) => mm * (72 / 25.4);
-
   let pageWidthPt: number;
   let pageHeightPt: number;
 
   if (typeof options === "boolean") {
     if (options) {
-      // Default A4 in points
-      pageWidthPt = 595.28;
-      pageHeightPt = 841.89;
+      pageWidthPt = mmToPt(210);
+      pageHeightPt = mmToPt(297);
     } else {
-      const { width, height } = image.scale(1);
+      const { width, height } = image.scale(72 / PRINT_DPI);
       pageWidthPt = width;
       pageHeightPt = height;
     }
+  } else if (
+    typeof options.paperWidthMm === "number" &&
+    options.paperWidthMm > 0 &&
+    typeof options.paperHeightMm === "number" &&
+    options.paperHeightMm > 0
+  ) {
+    pageWidthPt = mmToPt(options.paperWidthMm);
+    pageHeightPt = mmToPt(options.paperHeightMm);
+  } else if (options.isA4) {
+    pageWidthPt = mmToPt(210);
+    pageHeightPt = mmToPt(297);
   } else {
-    const { paperWidthMm = 210, paperHeightMm = 297 } = options;
-    pageWidthPt = mmToPt(paperWidthMm);
-    pageHeightPt = mmToPt(paperHeightMm);
+    // Single-photo fallback: preserve natural aspect ratio at 300 DPI physical scale
+    const { width, height } = image.scale(72 / PRINT_DPI);
+    pageWidthPt = width;
+    pageHeightPt = height;
   }
 
   const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
@@ -49,7 +57,7 @@ export async function createPdf(
     width: pageWidthPt,
     height: pageHeightPt,
   });
-  
+
   const pdfBytes = await pdfDoc.save();
   return Buffer.from(pdfBytes);
 }

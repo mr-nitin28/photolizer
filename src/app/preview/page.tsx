@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback, Suspense } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
@@ -16,26 +16,78 @@ import {
   Printer,
   Palette,
   Check,
+  Crop,
+  SlidersHorizontal,
+  Globe,
+  FileCheck2,
+  RotateCcw,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { getProcessedImage } from "@/lib/storage/imageStore";
-import { BACKGROUND_COLORS } from "@/config/countryPresets";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  getPhotoSession,
+  saveProcessedImage,
+  saveSessionMeta,
+} from "@/lib/storage/imageStore";
+import {
+  BACKGROUND_COLORS,
+  COUNTRY_PRESETS,
+  getBackgroundColorById,
+  getPresetById,
+} from "@/config/countryPresets";
+import { cn } from "@/lib/utils";
+import BiometricCropperModal from "@/components/BiometricCropperModal";
 
-export default function PreviewPage() {
+function triggerDownload(dataUrl: string, filename: string) {
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+function estimateDataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return 0;
+  const b64 = dataUrl.slice(commaIdx + 1);
+  return Math.floor((b64.length * 3) / 4);
+}
+
+function PreviewContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [selectedPresetId, setSelectedPresetId] =
+    useState<string>("us-passport");
   const [selectedBgColor, setSelectedBgColor] = useState<string>("#ffffff");
+
+  // Subtle lighting touch-up controls
+  const [brightness, setBrightness] = useState(100);
+  const [contrast, setContrast] = useState(100);
+
+  // Re-crop modal state
+  const [recropOpen, setRecropOpen] = useState(false);
+
   const [isLoadingImage, setIsLoadingImage] = useState(true);
   const [downloadingPDF, setDownloadingPDF] = useState(false);
   const [downloadingPNG, setDownloadingPNG] = useState(false);
+  const [downloadingEvisa, setDownloadingEvisa] = useState(false);
+  const [evisaResultInfo, setEvisaResultInfo] = useState("");
   const [error, setError] = useState("");
   const [pngSuccess, setPngSuccess] = useState(false);
 
   useEffect(() => {
     let mounted = true;
-    getProcessedImage()
-      .then((stored) => {
-        if (mounted && stored) setImageBase64(stored);
+    const paramPreset = searchParams.get("preset");
+    const paramBg = searchParams.get("bg");
+
+    getPhotoSession()
+      .then((session) => {
+        if (!mounted || !session) return;
+        setImageBase64(session.imageBase64);
+        setSelectedPresetId(paramPreset || session.presetId || "us-passport");
+        setSelectedBgColor(paramBg || session.bgColorHex || "#ffffff");
       })
       .finally(() => {
         if (mounted) setIsLoadingImage(false);
@@ -43,53 +95,118 @@ export default function PreviewPage() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [searchParams]);
 
-  // Auto-dismiss success indicator after 2s
   useEffect(() => {
     if (!pngSuccess) return;
-    const t = setTimeout(() => setPngSuccess(false), 2000);
+    const t = setTimeout(() => setPngSuccess(false), 2500);
     return () => clearTimeout(t);
   }, [pngSuccess]);
+
+  const activePreset = getPresetById(selectedPresetId);
+
+  const handlePresetChange = (nextPresetId: string) => {
+    setSelectedPresetId(nextPresetId);
+    const preset = getPresetById(nextPresetId);
+    const recBg = getBackgroundColorById(preset.recommendedBg).hex;
+    setSelectedBgColor(recBg);
+    setEvisaResultInfo("");
+    saveSessionMeta({ presetId: nextPresetId, bgColorHex: recBg }).catch(
+      () => {}
+    );
+  };
+
+  const handleBgChange = (hex: string) => {
+    setSelectedBgColor(hex);
+    setEvisaResultInfo("");
+    saveSessionMeta({ presetId: selectedPresetId, bgColorHex: hex }).catch(
+      () => {}
+    );
+  };
+
+  // Render portrait onto an offscreen canvas with background color & lighting adjustments
+  const renderAdjustedPortrait = useCallback(
+    async (options: {
+      widthPx?: number;
+      heightPx?: number;
+      bgHex: string;
+      mimeType: "image/png" | "image/jpeg";
+      jpegQuality?: number;
+    }): Promise<string> => {
+      if (!imageBase64) throw new Error("No image loaded");
+      const img = new window.Image();
+      img.crossOrigin = "anonymous";
+      img.src = imageBase64;
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+      });
+
+      const targetW = options.widthPx || img.naturalWidth || 1200;
+      const targetH =
+        options.heightPx ||
+        Math.round(targetW * (activePreset.heightMm / activePreset.widthMm));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas context unavailable");
+
+      if (options.bgHex !== "transparent") {
+        ctx.fillStyle = options.bgHex;
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+
+      // Apply brightness/contrast filter cleanly before drawing image
+      if (brightness !== 100 || contrast !== 100) {
+        ctx.filter = `brightness(${brightness}%) contrast(${contrast}%)`;
+      }
+
+      // Cover crop to preserve exact target aspect ratio without letterboxing
+      const imgRatio = img.naturalWidth / img.naturalHeight;
+      const targetRatio = targetW / targetH;
+      let drawW = targetW;
+      let drawH = targetH;
+      if (imgRatio > targetRatio) {
+        drawH = targetH;
+        drawW = targetH * imgRatio;
+      } else {
+        drawW = targetW;
+        drawH = targetW / imgRatio;
+      }
+
+      ctx.drawImage(
+        img,
+        (targetW - drawW) / 2,
+        (targetH - drawH) / 2,
+        drawW,
+        drawH
+      );
+      ctx.filter = "none";
+
+      return canvas.toDataURL(options.mimeType, options.jpegQuality);
+    },
+    [imageBase64, activePreset.widthMm, activePreset.heightMm, brightness, contrast]
+  );
 
   const handleDownloadPNG = async () => {
     if (!imageBase64) return;
     setDownloadingPNG(true);
+    setError("");
     try {
-      if (selectedBgColor === "transparent") {
-        const link = document.createElement("a");
-        link.href = imageBase64;
-        link.download = "PhotoForge_Transparent_HD.png";
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+      if (
+        selectedBgColor === "transparent" &&
+        brightness === 100 &&
+        contrast === 100
+      ) {
+        triggerDownload(imageBase64, `Photolizer_${activePreset.id}_Transparent.png`);
       } else {
-        // Draw onto offscreen canvas with selected background color
-        const img = new window.Image();
-        img.crossOrigin = "anonymous";
-        img.src = imageBase64;
-        await new Promise((resolve, reject) => {
-          img.onload = resolve;
-          img.onerror = reject;
+        const pngData = await renderAdjustedPortrait({
+          bgHex: selectedBgColor,
+          mimeType: "image/png",
         });
-
-        const canvas = document.createElement("canvas");
-        canvas.width = img.naturalWidth || 600;
-        canvas.height = img.naturalHeight || 800;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.fillStyle = selectedBgColor;
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const coloredData = canvas.toDataURL("image/png");
-
-          const link = document.createElement("a");
-          link.href = coloredData;
-          link.download = "PhotoForge_Studio_HD.png";
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        }
+        triggerDownload(pngData, `Photolizer_${activePreset.id}_HD.png`);
       }
       setPngSuccess(true);
     } catch {
@@ -99,69 +216,175 @@ export default function PreviewPage() {
     }
   };
 
+  // Binary-search JPEG compression to satisfy strict government digital portal KB limits
+  const handleDownloadDigitalEvisa = async () => {
+    if (!imageBase64) return;
+    setDownloadingEvisa(true);
+    setError("");
+    setEvisaResultInfo("");
+    try {
+      const { widthPx, heightPx, maxKb } = activePreset.digitalSpec;
+      const exportBg =
+        selectedBgColor === "transparent" ? "#ffffff" : selectedBgColor;
+
+      let low = 0.25;
+      let high = 0.98;
+      let bestUrl = await renderAdjustedPortrait({
+        widthPx,
+        heightPx,
+        bgHex: exportBg,
+        mimeType: "image/jpeg",
+        jpegQuality: 0.92,
+      });
+
+      if (estimateDataUrlBytes(bestUrl) > maxKb * 1024) {
+        for (let iter = 0; iter < 7; iter++) {
+          const mid = (low + high) / 2;
+          const candidate = await renderAdjustedPortrait({
+            widthPx,
+            heightPx,
+            bgHex: exportBg,
+            mimeType: "image/jpeg",
+            jpegQuality: mid,
+          });
+          const kb = estimateDataUrlBytes(candidate) / 1024;
+          if (kb <= maxKb) {
+            bestUrl = candidate;
+            low = mid;
+          } else {
+            high = mid;
+          }
+        }
+      }
+
+      const finalKb = Math.round(estimateDataUrlBytes(bestUrl) / 1024);
+      setEvisaResultInfo(`${widthPx}×${heightPx} px • ${finalKb} KB`);
+      triggerDownload(
+        bestUrl,
+        `Photolizer_${activePreset.id}_Digital_${widthPx}x${heightPx}.jpg`
+      );
+    } catch {
+      setError("Failed to generate compressed digital e-visa JPEG.");
+    } finally {
+      setDownloadingEvisa(false);
+    }
+  };
+
   const handleDownloadPDF = async () => {
     if (!imageBase64) return;
     setDownloadingPDF(true);
     setError("");
     try {
+      const adjustedPng =
+        brightness !== 100 || contrast !== 100
+          ? await renderAdjustedPortrait({
+              bgHex: "transparent",
+              mimeType: "image/png",
+            })
+          : imageBase64;
+
       const res = await fetch("/api/export-pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          layoutBase64: imageBase64, 
+        body: JSON.stringify({
+          layoutBase64: adjustedPng,
           isA4: false,
+          photoWidthMm: activePreset.widthMm,
+          photoHeightMm: activePreset.heightMm,
           backgroundColorHex: selectedBgColor,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error);
 
-      const link = document.createElement("a");
-      link.href = data.pdfBase64;
-      link.download = "PhotoForge_Studio_HD.pdf";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      triggerDownload(
+        data.pdfBase64,
+        `Photolizer_${activePreset.id}_${activePreset.widthMm}x${activePreset.heightMm}mm.pdf`
+      );
     } catch {
-      setError("Failed to export PDF. Please try again.");
+      setError("Failed to export physical-size PDF. Please try again.");
     } finally {
       setDownloadingPDF(false);
     }
   };
 
-  // ── Loading state while fetching from IndexedDB ──
+  const handleGoToPrint = async () => {
+    if (!imageBase64) return;
+    // Bake brightness/contrast adjustments cleanly into session if modified
+    if (brightness !== 100 || contrast !== 100) {
+      const adjusted = await renderAdjustedPortrait({
+        bgHex: "transparent",
+        mimeType: "image/png",
+      });
+      await saveProcessedImage(adjusted, {
+        presetId: selectedPresetId,
+        bgColorHex: selectedBgColor,
+      });
+    } else {
+      await saveSessionMeta({
+        presetId: selectedPresetId,
+        bgColorHex: selectedBgColor,
+      });
+    }
+    router.push(
+      `/print?preset=${encodeURIComponent(selectedPresetId)}&bg=${encodeURIComponent(selectedBgColor)}`
+    );
+  };
+
+  const handleRecropConfirm = async (
+    croppedBase64: string,
+    _shouldRemoveBg: boolean,
+    nextPresetId: string
+  ) => {
+    setRecropOpen(false);
+    setImageBase64(croppedBase64);
+    const preset = getPresetById(nextPresetId);
+    const recBg = getBackgroundColorById(preset.recommendedBg).hex;
+    setSelectedPresetId(nextPresetId);
+    setSelectedBgColor(recBg);
+    await saveProcessedImage(croppedBase64, {
+      presetId: nextPresetId,
+      bgColorHex: recBg,
+    });
+  };
+
   if (isLoadingImage) {
     return (
-      <main className="min-h-screen bg-white dark:bg-neutral-950 flex flex-col items-center justify-center p-6 pt-24">
-        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+      <main className="min-h-screen bg-background flex flex-col items-center justify-center p-6 pt-24">
+        <Loader2
+          className="w-8 h-8 text-primary animate-spin"
+          aria-label="Loading processed photo"
+        />
       </main>
     );
   }
 
-  // ── Empty state ──
   if (!imageBase64) {
     return (
-      <main className="min-h-screen bg-white dark:bg-neutral-950 flex flex-col items-center justify-center p-6 pt-24">
+      <main className="min-h-screen bg-background flex flex-col items-center justify-center p-6 pt-24">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          className="text-center space-y-6"
+          className="text-center space-y-6 max-w-sm"
         >
-          <div className="w-16 h-16 mx-auto bg-neutral-100 dark:bg-neutral-800 rounded-2xl flex items-center justify-center">
-            <AlertCircle className="w-7 h-7 text-neutral-400" />
+          <div className="w-16 h-16 mx-auto bg-muted rounded-2xl flex items-center justify-center">
+            <AlertCircle className="w-7 h-7 text-muted-foreground" aria-hidden="true" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-xl font-bold text-neutral-900 dark:text-white">
-              No image found
-            </h2>
-            <p className="text-neutral-500 dark:text-neutral-400 font-medium">
-              Upload a photo first to see your result here.
+            <h1 className="text-xl font-bold text-foreground">No photo loaded</h1>
+            <p className="text-sm text-muted-foreground font-medium">
+              Upload or capture a portrait first to customize your background and
+              export formats.
             </p>
           </div>
-          <Link href="/upload">
-            <Button className="h-11 px-6 rounded-xl text-sm font-semibold">
-              Go to Upload
-            </Button>
+          <Link
+            href="/upload"
+            className={cn(
+              buttonVariants({ variant: "default" }),
+              "h-11 px-6 rounded-xl text-sm font-semibold"
+            )}
+          >
+            Go to Upload
           </Link>
         </motion.div>
       </main>
@@ -171,130 +394,198 @@ export default function PreviewPage() {
   const isTransparent = selectedBgColor.toLowerCase() === "transparent";
 
   return (
-    <main className="min-h-screen bg-white dark:bg-neutral-950 pt-20 sm:pt-24 md:pt-28 pb-12 sm:pb-20 px-4 sm:px-6 relative overflow-hidden">
-      {/* Background subtle glow */}
-      <div className="absolute inset-0 -z-10">
-        <div className="absolute top-20 left-1/4 w-[300px] sm:w-[500px] h-[300px] sm:h-[500px] bg-blue-100/25 dark:bg-blue-900/10 rounded-full blur-[80px] sm:blur-[120px]" />
-        <div className="absolute bottom-20 right-1/4 w-[250px] sm:w-[400px] h-[250px] sm:h-[400px] bg-indigo-100/20 dark:bg-indigo-900/10 rounded-full blur-[60px] sm:blur-[100px]" />
-      </div>
+    <main className="min-h-screen bg-background pt-22 sm:pt-24 pb-14 sm:pb-20 px-4 sm:px-6 relative overflow-hidden">
+      <BiometricCropperModal
+        isOpen={recropOpen}
+        imageSrc={imageBase64}
+        initialPresetId={selectedPresetId}
+        onCancel={() => setRecropOpen(false)}
+        onConfirm={handleRecropConfirm}
+      />
 
-      <div className="max-w-5xl mx-auto space-y-5 sm:space-y-8">
-        {/* Header */}
+      <div className="max-w-5xl mx-auto space-y-6">
+        {/* Top bar */}
         <div>
-          <motion.div
-            initial={{ opacity: 0, x: -10 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.3 }}
+          <Link
+            href="/upload"
+            className={cn(
+              buttonVariants({ variant: "ghost" }),
+              "mb-3 h-10 px-3 text-muted-foreground hover:text-foreground rounded-xl text-sm"
+            )}
           >
-            <Link href="/upload">
-              <Button
-                variant="ghost"
-                className="mb-3 sm:mb-5 h-9 sm:h-10 px-3 sm:px-4 text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-xl transition-colors text-sm"
-              >
-                <ArrowLeft className="w-4 h-4 mr-2" /> Back to Upload
-              </Button>
-            </Link>
-          </motion.div>
+            <ArrowLeft className="w-4 h-4 mr-2" aria-hidden="true" />
+            Upload Different Photo
+          </Link>
 
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.1 }}
-            className="space-y-3 text-center md:text-left"
-          >
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-neutral-900 dark:text-white tracking-tight">
-              Your Photo is{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-indigo-600">
-                Ready
-              </span>
-            </h1>
-            <p className="text-sm sm:text-lg text-neutral-500 dark:text-neutral-400 font-medium max-w-2xl leading-relaxed">
-              Background removed in HD. Select an official background color, download your individual photo, or configure a print sheet.
-            </p>
-          </motion.div>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="space-y-2">
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-foreground tracking-tight text-balance">
+                Portrait Preview &amp;{" "}
+                <span className="text-primary">Export</span>
+              </h1>
+              <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl">
+                Fine-tune lighting, pick an official consular background, export a
+                single digital/PDF file, or tile multiple prints on a sheet.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRecropOpen(true)}
+              className="h-10 px-4 rounded-xl text-xs font-semibold self-start md:self-auto"
+            >
+              <Crop className="w-4 h-4 mr-2 text-primary" aria-hidden="true" />
+              Re-Crop Frame
+            </Button>
+          </div>
         </div>
 
-        {/* Main card */}
-        <motion.div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="bg-white dark:bg-neutral-900 border border-neutral-200/60 dark:border-neutral-800 rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 md:p-10 shadow-sm flex flex-col md:flex-row gap-6 sm:gap-10 lg:gap-16 items-center"
-        >
-          {/* Left: Image showcase */}
-          <div className="flex-1 flex justify-center w-full max-w-sm relative group">
-            {/* Soft glow behind image */}
-            <div className="absolute -inset-4 bg-gradient-to-br from-blue-400/15 to-indigo-400/15 dark:from-blue-600/10 dark:to-indigo-600/10 blur-2xl rounded-[2rem] -z-10 transition-opacity group-hover:opacity-100 opacity-70" />
-
+        {/* Main Studio Card */}
+        <div className="bg-card border border-border rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-sm grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] gap-8 lg:gap-12 items-start">
+          {/* Left: Exact-Aspect Portrait Showcase */}
+          <div className="flex flex-col items-center space-y-3 w-full">
             <div
-              className="relative w-full min-h-[260px] sm:min-h-[360px] max-h-[400px] sm:max-h-[480px] aspect-auto flex items-center justify-center rounded-2xl overflow-hidden p-4 border border-neutral-200 dark:border-neutral-700 shadow-md transition-colors duration-300"
+              className="relative w-full max-w-[320px] rounded-2xl overflow-hidden border border-border shadow-md transition-colors duration-300 flex items-center justify-center"
               style={{
-                backgroundColor: isTransparent ? "transparent" : selectedBgColor,
+                aspectRatio: `${activePreset.widthMm} / ${activePreset.heightMm}`,
+                backgroundColor: isTransparent
+                  ? "transparent"
+                  : selectedBgColor,
               }}
             >
-              {/* Transparency checkerboard */}
               {isTransparent && (
-                <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCI+CjxyZWN0IHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgZmlsbD0iI2ZmZiI+PC9yZWN0Pgo8cmVjdCB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IiNmMGYwZjAiPjwvcmVjdD4KPHJlY3QgeD0iMTAiIHk9IjEwIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IiNmMGYwZjAiPjwvcmVjdD4KPC9zdmc+')] opacity-25 rounded-2xl -z-10 bg-repeat bg-center" />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCI+CjxyZWN0IHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCIgZmlsbD0iI2ZmZiI+PC9yZWN0Pgo8cmVjdCB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IiNlNWU3ZWIiPjwvcmVjdD4KPHJlY3QgeD0iMTAiIHk9IjEwIiB3aWR0aD0iMTAiIGhlaWdodD0iMTAiIGZpbGw9IiNlNWU3ZWIiPjwvcmVjdD4KPC9zdmc+')] -z-10 bg-repeat"
+                />
               )}
 
               <Image
                 src={imageBase64}
-                alt="Processed portrait photo"
+                alt={`${activePreset.name} passport portrait preview`}
                 fill
-                className="object-contain relative z-10 drop-shadow-[0_12px_30px_rgba(0,0,0,0.18)]"
+                className="object-cover relative z-10"
+                style={{
+                  filter: `brightness(${brightness}%) contrast(${contrast}%)`,
+                }}
                 unoptimized
               />
             </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground font-mono tabular-nums">
+              <span className="px-2.5 py-1 rounded-full bg-muted border border-border">
+                {activePreset.flagEmoji} {activePreset.widthMm} &times;{" "}
+                {activePreset.heightMm} mm
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-muted border border-border">
+                Ratio {activePreset.aspectRatio}
+              </span>
+            </div>
           </div>
 
-          {/* Right: Actions */}
-          <div className="flex-1 space-y-5 sm:space-y-6 w-full max-w-md">
-            {/* Error banner */}
+          {/* Right: Controls & Exports */}
+          <div className="space-y-5 w-full">
             <AnimatePresence>
               {error && (
                 <motion.div
-                  initial={{ opacity: 0, y: 8 }}
+                  role="alert"
+                  initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 8 }}
-                  className="p-3.5 text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-100 dark:border-red-900/50 rounded-xl flex items-center gap-2.5"
+                  exit={{ opacity: 0, y: 6 }}
+                  className="p-3.5 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 rounded-xl flex items-center gap-2.5"
                 >
-                  <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                  <AlertCircle className="w-4 h-4 text-red-500 shrink-0" aria-hidden="true" />
                   <p className="font-medium">{error}</p>
                 </motion.div>
               )}
             </AnimatePresence>
 
+            {/* Country Standard */}
+            <div className="space-y-2 p-4 rounded-xl bg-muted/40 border border-border">
+              <label
+                htmlFor="preview-country-select"
+                className="flex items-center gap-2 text-xs font-bold text-foreground"
+              >
+                <Globe className="w-4 h-4 text-primary" aria-hidden="true" />
+                Target Country Standard
+              </label>
+              <select
+                id="preview-country-select"
+                value={selectedPresetId}
+                onChange={(e) => handlePresetChange(e.target.value)}
+                className="w-full text-xs font-semibold bg-card text-foreground border border-border rounded-lg px-3 min-h-[42px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+              >
+                {COUNTRY_PRESETS.map((p) => (
+                  <option
+                    key={p.id}
+                    value={p.id}
+                    className="bg-card text-foreground"
+                  >
+                    {p.flagEmoji} {p.name}
+                  </option>
+                ))}
+              </select>
+              {activePreset.notes && (
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  {activePreset.notes}
+                </p>
+              )}
+            </div>
+
             {/* Background Color Swatches */}
-            <div className="space-y-2.5 p-4 rounded-xl bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-100 dark:border-neutral-800">
-              <div className="flex items-center gap-2">
-                <Palette className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                <span className="text-xs font-bold text-neutral-800 dark:text-neutral-200">
-                  Select Background Color
+            <div className="space-y-2.5 p-4 rounded-xl bg-muted/40 border border-border">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-xs font-bold text-foreground">
+                  <Palette className="w-4 h-4 text-primary" aria-hidden="true" />
+                  Consular Background Color
+                </span>
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  {BACKGROUND_COLORS.find(
+                    (c) => c.hex.toLowerCase() === selectedBgColor.toLowerCase()
+                  )?.name ?? selectedBgColor}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <div
+                role="radiogroup"
+                aria-label="Passport background color"
+                className="flex flex-wrap items-center gap-2.5 pt-1"
+              >
                 {BACKGROUND_COLORS.map((bg) => {
-                  const isSelected = selectedBgColor.toLowerCase() === bg.hex.toLowerCase();
+                  const isSelected =
+                    selectedBgColor.toLowerCase() === bg.hex.toLowerCase();
                   return (
                     <button
                       key={bg.id}
                       type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      aria-label={bg.name}
                       title={bg.name}
-                      onClick={() => setSelectedBgColor(bg.hex)}
-                      className={`relative w-8 h-8 rounded-full border-2 transition-transform duration-150 flex items-center justify-center ${
+                      onClick={() => handleBgChange(bg.hex)}
+                      className={`relative w-11 h-11 rounded-full border-2 transition-transform duration-150 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                         bg.borderClass
-                      } ${isSelected ? "scale-115 ring-2 ring-indigo-500 ring-offset-2 dark:ring-offset-neutral-900" : "hover:scale-105"}`}
+                      } ${
+                        isSelected
+                          ? "scale-105 ring-2 ring-primary ring-offset-2 ring-offset-card"
+                          : "hover:scale-105"
+                      }`}
                       style={{
-                        backgroundColor: bg.hex === "transparent" ? "transparent" : bg.hex,
+                        backgroundColor:
+                          bg.hex === "transparent" ? "transparent" : bg.hex,
                       }}
                     >
                       {bg.hex === "transparent" && (
-                        <span className="text-[8px] font-bold text-neutral-500">PNG</span>
+                        <span className="text-[9px] font-bold text-muted-foreground">
+                          PNG
+                        </span>
                       )}
                       {isSelected && bg.hex !== "transparent" && (
                         <Check
-                          className={`w-3.5 h-3.5 ${
-                            bg.hex === "#ffffff" || bg.hex === "#f8f8f6" || bg.hex === "#e2e8f0"
+                          aria-hidden="true"
+                          className={`w-4 h-4 ${
+                            bg.hex === "#ffffff" ||
+                            bg.hex === "#f7f6f2" ||
+                            bg.hex === "#e6e6e6"
                               ? "text-neutral-900"
                               : "text-white"
                           }`}
@@ -306,65 +597,179 @@ export default function PreviewPage() {
               </div>
             </div>
 
-            {/* Download buttons */}
-            <div className="space-y-3">
+            {/* Subtle Studio Touch-Up */}
+            <div className="space-y-3 p-4 rounded-xl bg-muted/40 border border-border">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-xs font-bold text-foreground">
+                  <SlidersHorizontal
+                    className="w-4 h-4 text-primary"
+                    aria-hidden="true"
+                  />
+                  Lighting Touch-Up
+                </span>
+                {(brightness !== 100 || contrast !== 100) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBrightness(100);
+                      setContrast(100);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <label htmlFor="touchup-brightness">Brightness</label>
+                    <span className="tabular-nums font-mono">{brightness}%</span>
+                  </div>
+                  <input
+                    id="touchup-brightness"
+                    type="range"
+                    min={85}
+                    max={115}
+                    step={1}
+                    value={brightness}
+                    onChange={(e) => setBrightness(Number(e.target.value))}
+                    className="w-full h-1.5 bg-border rounded-full accent-primary cursor-pointer"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <label htmlFor="touchup-contrast">Contrast</label>
+                    <span className="tabular-nums font-mono">{contrast}%</span>
+                  </div>
+                  <input
+                    id="touchup-contrast"
+                    type="range"
+                    min={85}
+                    max={115}
+                    step={1}
+                    value={contrast}
+                    onChange={(e) => setContrast(Number(e.target.value))}
+                    className="w-full h-1.5 bg-border rounded-full accent-primary cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Single Photo Exports */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <Button
+                type="button"
                 onClick={handleDownloadPNG}
                 disabled={downloadingPNG}
-                className="w-full h-12 rounded-xl text-sm font-semibold shadow-sm bg-neutral-900 dark:bg-white hover:bg-neutral-800 dark:hover:bg-neutral-100 text-white dark:text-neutral-900 transition-all hover:-translate-y-0.5"
+                className="h-11 rounded-xl text-xs font-semibold"
               >
                 {downloadingPNG ? (
-                  <Loader2 className="w-4 h-4 mr-2.5 animate-spin" />
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
                 ) : pngSuccess ? (
-                  <CheckCircle2 className="w-4 h-4 mr-2.5 text-emerald-400" />
+                  <CheckCircle2
+                    className="w-4 h-4 mr-2 text-emerald-300"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <Download className="w-4 h-4 mr-2.5" />
+                  <Download className="w-4 h-4 mr-2" aria-hidden="true" />
                 )}
-                {pngSuccess ? "Downloaded!" : "Download HD Photo"}
+                <span aria-live="polite">
+                  {pngSuccess ? "PNG Downloaded!" : "Download HD PNG"}
+                </span>
               </Button>
 
               <Button
+                type="button"
                 onClick={handleDownloadPDF}
                 disabled={downloadingPDF}
                 variant="outline"
-                className="w-full h-12 rounded-xl text-sm font-semibold border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-900 dark:text-white transition-all hover:-translate-y-0.5"
+                className="h-11 rounded-xl text-xs font-semibold"
               >
                 {downloadingPDF ? (
-                  <Loader2 className="w-4 h-4 mr-2.5 animate-spin" />
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
                 ) : (
-                  <FileText className="w-4 h-4 mr-2.5" />
+                  <FileText className="w-4 h-4 mr-2" aria-hidden="true" />
                 )}
-                Download HD PDF
+                Single-Card PDF ({activePreset.widthMm}&times;{activePreset.heightMm}mm)
               </Button>
             </div>
 
-            {/* Divider */}
-            <div className="flex items-center gap-4">
-              <div className="flex-1 h-px bg-neutral-200 dark:bg-neutral-800" />
-              <span className="text-xs font-bold text-neutral-400 dark:text-neutral-500 uppercase tracking-widest">
-                Print Sheets
-              </span>
-              <div className="flex-1 h-px bg-neutral-200 dark:bg-neutral-800" />
-            </div>
-
-            {/* Print CTA */}
-            <div className="space-y-2">
+            {/* Digital E-Visa Optimized JPEG Export */}
+            <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-foreground">
+                  <FileCheck2
+                    className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Digital Portal E-Visa Export</span>
+                </div>
+                {evisaResultInfo && (
+                  <span
+                    aria-live="polite"
+                    className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-300"
+                  >
+                    {evisaResultInfo}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {activePreset.digitalSpec.label}
+              </p>
               <Button
+                type="button"
                 variant="outline"
-                className="w-full h-13 rounded-xl text-sm font-semibold border-2 border-indigo-500/50 hover:border-indigo-600 bg-indigo-50/30 dark:bg-indigo-950/20 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 transition-all hover:-translate-y-0.5 group"
-                onClick={() => router.push("/print")}
+                onClick={handleDownloadDigitalEvisa}
+                disabled={downloadingEvisa}
+                className="w-full h-10 rounded-xl text-xs font-semibold border-emerald-500/40 hover:bg-emerald-500/10"
               >
-                <Printer className="w-4 h-4 mr-2.5 text-indigo-600 dark:text-indigo-400" />
-                Configure Passport Print Sheet
-                <ArrowRight className="w-4 h-4 ml-auto text-indigo-500 group-hover:translate-x-0.5 transition-transform" />
+                {downloadingEvisa ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="w-4 h-4 mr-2 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                )}
+                Download Compressed Portal JPEG (&le; {activePreset.digitalSpec.maxKb} KB)
               </Button>
-              <p className="text-[11px] text-center text-neutral-400 dark:text-neutral-500 font-medium">
-                Arrange multiple photos on 4×6&quot;, 5×7&quot;, or A4 sheets with cutting guides
+            </div>
+
+            {/* Next Step: Multi-Photo Print Sheet */}
+            <div className="pt-1">
+              <Button
+                type="button"
+                onClick={handleGoToPrint}
+                className="w-full h-12 rounded-xl text-sm font-bold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-md shadow-blue-500/20 group"
+              >
+                <Printer className="w-4 h-4 mr-2.5" aria-hidden="true" />
+                Configure Multi-Photo Print Sheet
+                <ArrowRight
+                  className="w-4 h-4 ml-auto group-hover:translate-x-0.5 transition-transform"
+                  aria-hidden="true"
+                />
+              </Button>
+              <p className="text-[11px] text-center text-muted-foreground font-medium mt-2">
+                Tile on 4&times;6&quot;, 5&times;7&quot;, A4, or US Letter at 300 DPI with crop marks
               </p>
             </div>
           </div>
-        </motion.div>
+        </div>
       </div>
     </main>
+  );
+}
+
+export default function PreviewPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-background flex items-center justify-center pt-24">
+          <Loader2 className="w-8 h-8 text-primary animate-spin" />
+        </main>
+      }
+    >
+      <PreviewContent />
+    </Suspense>
   );
 }

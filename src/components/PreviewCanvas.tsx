@@ -2,74 +2,54 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import type {
+  CutGuideStyle,
+  LayoutMetricsResult,
+} from "@/lib/layout/layoutMath";
 
 interface PreviewCanvasProps {
   imageBase64: string | null;
-  quantity: number;
+  metrics: LayoutMetricsResult;
   photoWidthMm: number;
   photoHeightMm: number;
-  gapMm: number;
-  marginMm: number;
-  paperWidthMm?: number;
-  paperHeightMm?: number;
-  paperName?: string;
-  backgroundColorHex?: string;
-  onLayoutInfoChange?: (info: {
-    maxFit: number;
-    actualCount: number;
-    cols: number;
-    rows: number;
-  }) => void;
+  paperName: string;
+  backgroundColorHex: string;
+  cutGuideStyle: CutGuideStyle;
+  includeCalibrationBar: boolean;
 }
 
 export default function PreviewCanvas({
   imageBase64,
-  quantity,
+  metrics,
   photoWidthMm,
   photoHeightMm,
-  gapMm,
-  marginMm,
-  paperWidthMm = 210,
-  paperHeightMm = 297,
-  paperName = "A4",
-  backgroundColorHex = "#ffffff",
-  onLayoutInfoChange,
+  paperName,
+  backgroundColorHex,
+  cutGuideStyle,
+  includeCalibrationBar,
 }: PreviewCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [paperSize, setPaperSize] = useState({ w: 0, h: 0 });
 
-  const paperW = paperWidthMm || 210;
-  const paperH = paperHeightMm || 297;
+  const paperW = metrics.sheetWidthMm;
+  const paperH = metrics.sheetHeightMm;
   const paperRatio = paperH / paperW;
 
-  // Calculate grid based on physical bounds
-  const printableW = paperW - 2 * marginMm;
-  const printableH = paperH - 2 * marginMm;
-
-  const cols = Math.max(1, Math.floor((printableW + gapMm) / (photoWidthMm + gapMm)));
-  const rows = Math.max(1, Math.floor((printableH + gapMm) / (photoHeightMm + gapMm)));
-
-  const maxFit = cols * rows;
-  const actualCount = Math.min(quantity, maxFit);
-
-  // Notify parent of layout metrics
-  useEffect(() => {
-    onLayoutInfoChange?.({ maxFit, actualCount, cols, rows });
-  }, [maxFit, actualCount, cols, rows, onLayoutInfoChange]);
-
-  // Smart scaling: compute largest rectangle fitting container while preserving paper ratio
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const computeSize = () => {
       const style = window.getComputedStyle(el);
-      const paddingX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const paddingY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const paddingX =
+        parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const paddingY =
+        parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
 
-      // Leave 56px margin for the CAD rule guides around the sheet
-      const cw = el.clientWidth - paddingX - 56;
-      const ch = el.clientHeight - paddingY - 56;
+      // Reserve 84px total (42px per side) so CAD dimension rulers never clip
+      const cw = Math.max(120, el.clientWidth - paddingX - 84);
+      const ch = Math.max(120, el.clientHeight - paddingY - 84);
 
       let w = cw;
       let h = w * paperRatio;
@@ -83,7 +63,6 @@ export default function PreviewCanvas({
     };
 
     computeSize();
-
     const ro = new ResizeObserver(computeSize);
     ro.observe(el);
     return () => ro.disconnect();
@@ -91,27 +70,23 @@ export default function PreviewCanvas({
 
   if (!imageBase64) return null;
 
-  // CSS % padding is relative to element width
-  const marginPct = (marginMm / paperW) * 100;
-
-  // Gap percentages relative to printable area
-  const colGapPct = printableW > 0 ? (gapMm / printableW) * 100 : 0;
-  const rowGapPct = printableH > 0 ? (gapMm / printableH) * 100 : 0;
-
-  // Each photo width as % of printable area
-  const photoWidthPct = printableW > 0 ? (photoWidthMm / printableW) * 100 : 0;
-
   const isTransparent = backgroundColorHex.toLowerCase() === "transparent";
+  const calBarWidthPct = (20 / paperW) * 100;
+  const showCalibrationInPreview =
+    includeCalibrationBar &&
+    !metrics.isOverflowing &&
+    metrics.cells.length > 0 &&
+    paperH - (metrics.offsetYMm + metrics.gridHeightMm) >= 8;
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full flex-1 flex flex-col items-center justify-center p-2 sm:p-4 md:p-6 rounded-xl bg-neutral-50 dark:bg-neutral-950/50 bg-[radial-gradient(#e5e7eb_1.5px,transparent_1.5px)] dark:bg-[radial-gradient(#262626_1.5px,transparent_1.5px)] [background-size:20px_20px] border border-neutral-100 dark:border-neutral-900 overflow-hidden"
+      id="print-stage-wrapper"
+      className="relative w-full flex-1 flex flex-col items-center justify-center p-3 sm:p-5 md:p-7 rounded-xl bg-neutral-100/80 dark:bg-neutral-950/70 bg-[radial-gradient(#d4d4d8_1.2px,transparent_1.2px)] dark:bg-[radial-gradient(#27272a_1.2px,transparent_1.2px)] [background-size:20px_20px] border border-border overflow-hidden min-h-[340px] sm:min-h-[460px]"
     >
-      {/* Paper Wrapper — contains both sheet and CAD layout guides */}
       {paperSize.w > 0 && (
         <div
-          className="absolute flex items-center justify-center transition-all duration-300"
+          className="relative flex items-center justify-center transition-[width,height] duration-200"
           style={{
             width: `${paperSize.w}px`,
             height: `${paperSize.h}px`,
@@ -120,69 +95,138 @@ export default function PreviewCanvas({
           {/* Physical Sheet Paper */}
           <div
             id="printable-sheet"
-            className="absolute inset-0 bg-white dark:bg-white shadow-[0_20px_50px_rgba(0,0,0,0.1),0_4px_12px_rgba(0,0,0,0.05)] ring-1 ring-neutral-200/80 dark:ring-neutral-300/40"
-            style={{
-              padding: `${marginPct}%`,
-            }}
+            className="absolute inset-0 bg-white shadow-[0_18px_45px_rgba(0,0,0,0.12),0_4px_12px_rgba(0,0,0,0.06)] ring-1 ring-neutral-300/80 overflow-hidden"
+            style={
+              {
+                "--print-sheet-width": `${paperW}mm`,
+                "--print-sheet-height": `${paperH}mm`,
+              } as React.CSSProperties
+            }
           >
-            {/* Photo grid inside margins */}
-            <div
-              className="w-full h-full grid"
-              style={{
-                gridTemplateColumns: `repeat(${cols}, ${photoWidthPct}%)`,
-                columnGap: `${colGapPct}%`,
-                rowGap: `${rowGapPct}%`,
-                justifyContent: "start",
-                alignContent: "start",
-              }}
-            >
-              {Array.from({ length: actualCount }).map((_, i) => (
-                <div
-                  key={i}
-                  className="relative border border-dashed border-neutral-300 dark:border-neutral-400 transition-all duration-200 overflow-hidden"
-                  style={{
-                    width: "100%",
-                    aspectRatio: `${photoWidthMm}/${photoHeightMm}`,
-                    backgroundColor: isTransparent ? "transparent" : backgroundColorHex,
-                  }}
-                >
-                  {/* Subtle checkerboard if transparent */}
-                  {isTransparent && (
-                    <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmZmYiPjwvcmVjdD48cmVjdCB3aWR0aD0iNCIgaGVpZ2h0PSI0IiBmaWxsPSIjZjBmMGYwIj48L3JlY3Q+PHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjQiIGhlaWdodD0iNCIgZmlsbD0iI2YwZjBmMCI+PC9yZWN0Pjwvc3ZnPg==')] opacity-40 -z-10" />
-                  )}
+            {metrics.isOverflowing ? (
+              <div
+                role="alert"
+                className="w-full h-full flex flex-col items-center justify-center p-4 text-center gap-2 bg-amber-50/90 text-amber-900"
+              >
+                <AlertTriangle className="w-6 h-6 text-amber-600" aria-hidden="true" />
+                <p className="text-xs font-bold">
+                  Photo + margins exceed {paperW}&times;{paperH} mm sheet
+                </p>
+                <p className="text-[11px] text-amber-800 max-w-[220px]">
+                  Reduce Margin, switch Paper Orientation, or pick a larger
+                  paper size.
+                </p>
+              </div>
+            ) : (
+              <>
+                {metrics.cells.map((cell) => {
+                  const leftPct = (cell.leftMm / paperW) * 100;
+                  const topPct = (cell.topMm / paperH) * 100;
+                  const widthPct = (photoWidthMm / paperW) * 100;
+                  const heightPct = (photoHeightMm / paperH) * 100;
 
-                  <Image
-                    src={imageBase64}
-                    alt={`Passport photo ${i + 1}`}
-                    fill
-                    className="object-contain p-px"
-                    unoptimized
-                  />
-                </div>
-              ))}
-            </div>
+                  return (
+                    <div
+                      key={cell.index}
+                      className="absolute"
+                      style={{
+                        left: `${leftPct}%`,
+                        top: `${topPct}%`,
+                        width: `${widthPct}%`,
+                        height: `${heightPct}%`,
+                        backgroundColor: isTransparent
+                          ? "transparent"
+                          : backgroundColorHex,
+                      }}
+                    >
+                      {isTransparent && (
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmZmYiPjwvcmVjdD48cmVjdCB3aWR0aD0iNCIgaGVpZ2h0PSI0IiBmaWxsPSIjZTJlOGYwIj48L3JlY3Q+PHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjQiIGhlaWdodD0iNCIgZmlsbD0iI2UyZThmMCI+PC9yZWN0Pjwvc3ZnPg==')] opacity-60 -z-10"
+                        />
+                      )}
+
+                      <div
+                        className={`relative w-full h-full overflow-hidden ${
+                          cutGuideStyle === "dashed"
+                            ? "outline-1 outline-dashed outline-neutral-400"
+                            : ""
+                        }`}
+                      >
+                        <Image
+                          src={imageBase64}
+                          alt={`Passport photo ${cell.index + 1}`}
+                          fill
+                          className="object-cover"
+                          unoptimized
+                        />
+                      </div>
+
+                      {/* Corner Crop Tick Marks */}
+                      {cutGuideStyle === "corner" && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -inset-[3px]"
+                        >
+                          <span className="absolute top-0 left-0 w-2 h-2 border-t-[1.5px] border-l-[1.5px] border-neutral-600" />
+                          <span className="absolute top-0 right-0 w-2 h-2 border-t-[1.5px] border-r-[1.5px] border-neutral-600" />
+                          <span className="absolute bottom-0 left-0 w-2 h-2 border-b-[1.5px] border-l-[1.5px] border-neutral-600" />
+                          <span className="absolute bottom-0 right-0 w-2 h-2 border-b-[1.5px] border-r-[1.5px] border-neutral-600" />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* 20 mm Physical Scale Calibration Bar */}
+                {showCalibrationInPreview && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute bottom-1.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 pointer-events-none select-none"
+                  >
+                    <div
+                      className="h-2 border-x border-neutral-600 flex items-center"
+                      style={{
+                        width: `${Math.max(24, (calBarWidthPct / 100) * paperSize.w)}px`,
+                      }}
+                    >
+                      <div className="w-full h-px bg-neutral-600" />
+                    </div>
+                    <span className="text-[8px] font-mono font-bold text-neutral-600 whitespace-nowrap">
+                      20 mm
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
-          {/* Width Dimension Indicator (CAD Style) */}
-          <div className="absolute -bottom-8 left-0 right-0 flex items-center justify-between text-neutral-400 dark:text-neutral-500 text-[10px] font-bold select-none">
-            <div className="h-2 w-px bg-neutral-300 dark:bg-neutral-800" />
-            <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800 mx-2 relative flex items-center justify-center">
-              <span className="bg-neutral-50 dark:bg-neutral-950 px-2 text-neutral-500 dark:text-neutral-400 tabular-nums">
-                {paperW} mm ({paperName} Width)
+          {/* Width Dimension Indicator (CAD Style, hidden on print) */}
+          <div
+            aria-hidden="true"
+            className="no-print absolute -bottom-8 left-0 right-0 flex items-center justify-between text-muted-foreground text-[10px] font-mono font-semibold select-none"
+          >
+            <div className="h-2 w-px bg-border" />
+            <div className="h-px flex-1 bg-border mx-1.5 relative flex items-center justify-center">
+              <span className="bg-background/90 px-2 py-0.5 rounded text-foreground/80 tabular-nums whitespace-nowrap border border-border/50">
+                {paperW} mm ({paperName})
               </span>
             </div>
-            <div className="h-2 w-px bg-neutral-300 dark:bg-neutral-800" />
+            <div className="h-2 w-px bg-border" />
           </div>
 
-          {/* Height Dimension Indicator (CAD Style) */}
-          <div className="absolute -right-8 top-0 bottom-0 flex flex-col items-center justify-between text-neutral-400 dark:text-neutral-500 text-[10px] font-bold select-none">
-            <div className="w-2 h-px bg-neutral-300 dark:bg-neutral-800" />
-            <div className="w-px flex-1 bg-neutral-200 dark:bg-neutral-800 my-2 relative flex items-center justify-center">
-              <span className="bg-neutral-50 dark:bg-neutral-950 py-1 px-1.5 absolute whitespace-nowrap rotate-90 origin-center text-neutral-500 dark:text-neutral-400 tabular-nums">
-                {paperH} mm ({paperName} Height)
+          {/* Height Dimension Indicator (CAD Style, hidden on print) */}
+          <div
+            aria-hidden="true"
+            className="no-print absolute -right-8 top-0 bottom-0 flex flex-col items-center justify-between text-muted-foreground text-[10px] font-mono font-semibold select-none"
+          >
+            <div className="w-2 h-px bg-border" />
+            <div className="w-px flex-1 bg-border my-1.5 relative flex items-center justify-center">
+              <span className="bg-background/90 py-0.5 px-1.5 rounded absolute whitespace-nowrap rotate-90 origin-center text-foreground/80 tabular-nums border border-border/50">
+                {paperH} mm
               </span>
             </div>
-            <div className="w-2 h-px bg-neutral-300 dark:bg-neutral-800" />
+            <div className="w-2 h-px bg-border" />
           </div>
         </div>
       )}

@@ -108,7 +108,7 @@ Below is the standard yield of passport photos fitting on various paper types (w
 
 | Paper Name | Dimensions (mm) | Dimensions (inches) | Standard 2×2" Photos | Standard 35×45mm Photos | Recommended Use Case |
 |:---|:---:|:---:|:---:|:---:|:---|
-| **4 × 6 in** *(Popular)* | 101.6 × 152.4 mm | 4.0 × 6.0 in | **2 – 6 photos** | **6 – 8 photos** | Local pharmacy kiosks (CVS/Walgreens), home photo printers |
+| **4 × 6 in** *(Popular)* | 101.6 × 152.4 mm | 4.0 × 6.0 in | **2 photos** *(1×2)* | **4 – 8 photos** *(Portrait/Landscape)* | Local pharmacy kiosks (CVS/Walgreens), home photo printers |
 | **5 × 7 in** | 127.0 × 177.8 mm | 5.0 × 7.0 in | **4 – 6 photos** | **8 – 12 photos** | Studio cards and photo labs |
 | **A4 Sheet** | 210.0 × 297.0 mm | 8.27 × 11.69 in | **12 – 18 photos** | **24 – 35 photos** | International home / office laser & inkjet printing |
 | **US Letter** | 215.9 × 279.4 mm | 8.5 × 11.0 in | **12 – 16 photos** | **20 – 30 photos** | North American office paper printing |

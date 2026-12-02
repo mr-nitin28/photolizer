@@ -1,321 +1,400 @@
-"use client";
-
 import Link from "next/link";
-import { motion } from "framer-motion";
 import {
   ArrowRight,
   Upload,
   Sparkles,
-  Download,
-  Shield,
-  Zap,
-  FileText,
   Printer,
-  Image as ImageIcon,
   CheckCircle2,
+  ShieldCheck,
+  Ruler,
+  FileCheck2,
+  Globe,
+  Scissors,
+  SlidersHorizontal,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { FadeInView, StaggerContainer, StaggerItem } from "@/components/MotionWrapper";
-
-// ─── Data Constants ──────────────────────────────────────────────────────────
+import { buttonVariants } from "@/components/ui/button-variants";
+import { COUNTRY_PRESETS } from "@/config/countryPresets";
+import { cn } from "@/lib/utils";
+import HeroStudioPreview from "@/components/HeroStudioPreview";
 
 const STEPS = [
   {
+    step: "01",
     icon: Upload,
-    title: "Upload Photo",
-    description: "Drop any portrait photo — JPG or PNG up to 5MB.",
-    bgLight: "bg-blue-50",
-    bgDark: "dark:bg-blue-950/30",
-    textColor: "text-blue-600 dark:text-blue-400",
+    title: "Capture & Align to Biometric Guides",
+    description:
+      "Upload a portrait, paste from clipboard, or snap a webcam selfie. Frame eyes, crown, and chin against country-specific biometric proportions with fine tilt straightening.",
   },
   {
+    step: "02",
     icon: Sparkles,
-    title: "AI Processes",
-    description: "Background removed instantly in HD with zero quality loss.",
-    bgLight: "bg-indigo-50",
-    bgDark: "dark:bg-indigo-950/30",
-    textColor: "text-indigo-600 dark:text-indigo-400",
+    title: "Swap Background & Tune Lighting",
+    description:
+      "Remove distracting backgrounds cleanly and switch between Pure White, UK Off-White, Neutral Grey, or Consular Blue/Red backdrops with subtle exposure touch-up.",
   },
   {
-    icon: Download,
-    title: "Download & Print",
-    description: "Get your PNG/PDF or generate print-ready A4 passport sheets.",
-    bgLight: "bg-emerald-50",
-    bgDark: "dark:bg-emerald-950/30",
-    textColor: "text-emerald-600 dark:text-emerald-400",
-  },
-] as const;
-
-const FEATURES = [
-  {
-    icon: ImageIcon,
-    title: "HD Background Removal",
-    description: "AI-powered precision removal that preserves every detail — hair, edges, and transparency.",
-  },
-  {
+    step: "03",
     icon: Printer,
-    title: "Passport Sheet Generator",
-    description: "Configure quantity, size, gap, and margin for standard passport photo grids.",
-  },
-  {
-    icon: FileText,
-    title: "PDF & PNG Export",
-    description: "Download in any format — high-resolution PNG for digital or PDF for direct printing.",
-  },
-  {
-    icon: Zap,
-    title: "Instant Processing",
-    description: "Results in under 5 seconds. No waiting, no queues, no account required.",
-  },
-  {
-    icon: Shield,
-    title: "Privacy First",
-    description: "Images are processed on-server and never stored. Your photos stay yours.",
-  },
-  {
-    icon: CheckCircle2,
-    title: "Print-Ready Quality",
-    description: "A4 layouts with precise cutting guides, optimized for professional printing.",
+    title: "Export Digital E-Visa or 300 DPI Sheets",
+    description:
+      "Download exact-KB portal JPEGs, true-size single PDFs, or centered multi-photo sheets on 4×6\", 5×7\", A4, or US Letter with corner crop marks.",
   },
 ] as const;
 
-const STATS = [
-  { value: "< 5s", label: "Processing Time" },
-  { value: "HD", label: "Output Quality" },
-  { value: "100%", label: "Private & Secure" },
-  { value: "A4", label: "Print-Ready Sheets" },
+const STUDIO_CAPABILITIES = [
+  {
+    icon: Globe,
+    title: "Country-Specific Biometric Overlays",
+    description:
+      "Crown, eye-level, and chin zones adapt dynamically—50–69% for US 2×2\", 44–51% for Canada 50×70mm, and 70–80% for Schengen, UK, and India.",
+  },
+  {
+    icon: FileCheck2,
+    title: "Digital E-Visa KB Optimizer",
+    description:
+      "Automatically resizes to exact portal pixel dimensions and binary-searches JPEG compression to satisfy strict caps like ≤ 240 KB (US DS-160) or ≤ 30 KB (PAN).",
+  },
+  {
+    icon: Scissors,
+    title: "Print-Shop Corner Crop Marks",
+    description:
+      "Choose crisp corner L-ticks that sit outside your photo edges, subtle dashed frames, or borderless layout with an optional 20 mm calibration scale bar.",
+  },
+  {
+    icon: SlidersHorizontal,
+    title: "Orientation & Centering Control",
+    description:
+      "Flip between Portrait and Landscape paper orientations with live capacity tips—doubling 35×45 mm photos on a standard 4×6\" card from 4 to 8.",
+  },
+  {
+    icon: Ruler,
+    title: "True Millimeter Physical Scale",
+    description:
+      "Both Sharp 300 DPI PNGs and PDF-Lib documents embed exact millimeter dimensions, plus CSS @page physical sizing for direct browser printing.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "IndexedDB Local Session Cache",
+    description:
+      "Zero accounts and zero permanent cloud photo databases. High-resolution exports stay local in your browser's IndexedDB until cleared.",
+  },
 ] as const;
 
-// ─── Page Component ──────────────────────────────────────────────────────────
+const PRINT_TIPS = [
+  {
+    title: "Kiosk Printing (4×6\" Photo Card)",
+    detail:
+      "Select 4 × 6 in paper, download the 300 DPI PNG or Print PDF, and upload as a regular 4×6 photo print at CVS, Walgreens, Walmart, or Boots. Turn off \"Auto-Crop\".",
+  },
+  {
+    title: "Home Inkjet / Laser (100% Scale)",
+    detail:
+      "In your OS print dialog, select \"Actual Size / 100%\" (never \"Fit to Printable Area\") and match the paper size (4×6\", 5×7\", A4, or US Letter) on matte or glossy photo stock.",
+  },
+  {
+    title: "Verify With the 20 mm Ruler",
+    detail:
+      "Measure the printed 20 mm scale check bar on your sheet with a physical ruler before cutting. If it measures exactly 20 mm, every photo matches embassy dimensions.",
+  },
+] as const;
 
-export default function Home() {
+export default function HomePage() {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://photolizer.app";
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "Photolizer",
+    url: siteUrl,
+    applicationCategory: "PhotographyApplication",
+    operatingSystem: "Any",
+    description:
+      "Biometric passport photo alignment, background color replacement, e-visa JPEG compression, and 300 DPI multi-photo print sheet generator.",
+    featureList: [
+      "Country-specific biometric face alignment guides",
+      "HD AI background removal and consular color swatches",
+      "Digital e-visa KB optimizer",
+      "300 DPI 4x6, 5x7, A4, and US Letter sheet tiling",
+      "Exact physical millimeter PDF export",
+    ],
+  };
+
   return (
     <main className="flex flex-col">
-      {/* ── Hero Section ─────────────────────────────────────────────────── */}
-      <section className="relative min-h-[85vh] sm:min-h-screen flex items-center justify-center overflow-hidden pt-20 sm:pt-16">
-        {/* Background gradient mesh */}
-        <div className="absolute inset-0 -z-10">
-          <div className="absolute top-0 left-1/4 w-[300px] sm:w-[600px] h-[300px] sm:h-[600px] bg-blue-200/30 dark:bg-blue-900/20 rounded-full blur-[80px] sm:blur-[120px]" />
-          <div className="absolute bottom-0 right-1/4 w-[250px] sm:w-[500px] h-[250px] sm:h-[500px] bg-indigo-200/30 dark:bg-indigo-900/20 rounded-full blur-[80px] sm:blur-[120px]" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[200px] sm:w-[400px] h-[200px] sm:h-[400px] bg-purple-200/20 dark:bg-purple-900/10 rounded-full blur-[60px] sm:blur-[100px]" />
-        </div>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
 
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 text-center space-y-5 sm:space-y-8">
-          {/* Badge */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-          >
-            <span className="inline-flex items-center gap-2 px-4 py-2 bg-blue-50 dark:bg-blue-950/40 border border-blue-200/60 dark:border-blue-800/40 rounded-full text-sm font-semibold text-blue-700 dark:text-blue-300">
-              <Sparkles className="w-4 h-4" />
-              AI-Powered Photo Studio
-            </span>
-          </motion.div>
+      {/* Hero Section */}
+      <section className="relative pt-24 sm:pt-28 md:pt-32 pb-16 sm:pb-24 px-4 sm:px-6 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-blue-500/10 via-transparent to-transparent"
+        />
 
-          {/* Headline */}
-          <motion.h1
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.15 }}
-            className="text-4xl sm:text-5xl md:text-6xl lg:text-8xl font-extrabold tracking-tight text-neutral-900 dark:text-white leading-[1.1] sm:leading-[1.05]"
-          >
-            Perfect Photos,{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600">
-              Instantly
-            </span>
-          </motion.h1>
+        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-[1.05fr_0.95fr] gap-10 lg:gap-12 items-center">
+          {/* Hero Copy & Primary CTAs */}
+          <div className="space-y-6 text-center lg:text-left">
+            <p className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-xs font-bold text-primary">
+              <Ruler className="w-3.5 h-3.5" aria-hidden="true" />
+              300 DPI Biometric Passport &amp; Visa Studio
+            </p>
 
-          {/* Subtitle */}
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.3 }}
-            className="text-base sm:text-lg md:text-xl text-neutral-600 dark:text-neutral-400 max-w-2xl mx-auto font-medium leading-relaxed px-2 sm:px-0"
-          >
-            Remove backgrounds in HD, generate passport-size A4 layouts, and download
-            print-ready files — all in seconds, no signup needed.
-          </motion.p>
+            <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-foreground leading-[1.08] text-balance">
+              Official Passport Photos &amp; Print Sheets in Seconds
+            </h1>
 
-          {/* CTAs */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.45 }}
-            className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 pt-2 sm:pt-4 w-full"
-          >
-            <Link href="/upload">
-              <Button className="w-full sm:w-auto h-12 sm:h-14 px-8 text-base font-semibold rounded-full shadow-lg shadow-blue-500/20 hover:shadow-xl hover:-translate-y-0.5 transition-all bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white">
-                Start Now — It&apos;s Free
-                <ArrowRight className="w-5 h-5 ml-2" />
-              </Button>
-            </Link>
-            <Link href="#how-it-works">
-              <Button
-                variant="outline"
-                className="w-full sm:w-auto h-12 sm:h-14 px-8 text-base font-semibold rounded-full border-2 border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-900 transition-all"
+            <p className="text-base sm:text-lg text-muted-foreground max-w-xl mx-auto lg:mx-0 font-medium leading-relaxed">
+              Align any portrait to official biometric head-size rules, swap to
+              consular backgrounds, optimize digital e-visa JPEGs, and export
+              exact-scale 4&times;6&quot;, 5&times;7&quot;, A4, or US Letter
+              sheets—without pharmacy markup or account signups.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center lg:justify-start gap-3 pt-1">
+              <Link
+                href="/upload"
+                className={cn(
+                  buttonVariants({ variant: "default" }),
+                  "w-full sm:w-auto h-12 px-7 rounded-xl text-sm font-bold shadow-md shadow-blue-500/15"
+                )}
               >
-                See How It Works
-              </Button>
-            </Link>
-          </motion.div>
+                Create Passport Photo
+                <ArrowRight className="w-4 h-4 ml-2" aria-hidden="true" />
+              </Link>
+              <Link
+                href="#how-it-works"
+                className={cn(
+                  buttonVariants({ variant: "outline" }),
+                  "w-full sm:w-auto h-12 px-7 rounded-xl text-sm font-semibold"
+                )}
+              >
+                See Workflow &amp; Specs
+              </Link>
+            </div>
 
-          {/* Trust badges */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.5, delay: 0.6 }}
-            className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-6 text-sm text-neutral-500 dark:text-neutral-400 font-medium"
-          >
-            {["No signup required", "100% Private", "Instant Results"].map(
-              (badge) => (
-                <span key={badge} className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 pt-2 text-xs sm:text-sm text-muted-foreground font-medium">
+              {[
+                "11+ Country Presets",
+                "Zero Account Required",
+                "Exact Millimeter PDFs",
+              ].map((badge) => (
+                <span key={badge} className="inline-flex items-center gap-1.5">
+                  <CheckCircle2
+                    className="w-4 h-4 text-emerald-500"
+                    aria-hidden="true"
+                  />
                   {badge}
                 </span>
-              )
-            )}
-          </motion.div>
+              ))}
+            </div>
+          </div>
+
+          {/* Interactive Live Preview Card */}
+          <HeroStudioPreview />
         </div>
       </section>
 
-      {/* ── How It Works Section ─────────────────────────────────────────── */}
+      {/* Step-by-Step Workflow */}
       <section
         id="how-it-works"
-        className="py-16 sm:py-24 md:py-32 px-4 sm:px-6 bg-neutral-50/50 dark:bg-neutral-950/50"
+        className="py-16 sm:py-24 px-4 sm:px-6 bg-muted/35 border-y border-border scroll-mt-16"
       >
-        <div className="max-w-6xl mx-auto">
-          <FadeInView className="text-center mb-10 sm:mb-16">
-            <span className="text-xs sm:text-sm font-bold uppercase tracking-widest text-blue-600 dark:text-blue-400">
-              Simple Process
-            </span>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold text-neutral-900 dark:text-white tracking-tight mt-3">
-              How It Works
+        <div className="max-w-6xl mx-auto space-y-12">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <h2 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-foreground tracking-tight text-balance">
+              Three Steps From Selfie to Cut-Ready Sheet
             </h2>
-            <p className="text-sm sm:text-lg text-neutral-500 dark:text-neutral-400 font-medium mt-3 sm:mt-4 max-w-xl mx-auto">
-              Three simple steps to get your perfect document photos ready for print.
+            <p className="text-sm sm:text-base text-muted-foreground font-medium">
+              Built for strict embassy dimensions, crisp edges, and reliable
+              printing on everyday home or pharmacy photo paper.
             </p>
-          </FadeInView>
+          </div>
 
-          <StaggerContainer
-            staggerDelay={0.15}
-            className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-8"
-          >
-            {STEPS.map((step, i) => {
-              const Icon = step.icon;
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {STEPS.map((item) => {
+              const Icon = item.icon;
               return (
-                <StaggerItem key={step.title}>
-                  <div className="relative group">
-                    {/* Connector line (visible on desktop between cards) */}
-                    {i < STEPS.length - 1 && (
-                      <div className="hidden md:block absolute top-14 left-[calc(50%+60px)] w-[calc(100%-80px)] h-0.5 bg-gradient-to-r from-neutral-200 to-neutral-100 dark:from-neutral-800 dark:to-neutral-900" />
-                    )}
-                    <div className="bg-white dark:bg-neutral-900 rounded-3xl p-8 border border-neutral-200/60 dark:border-neutral-800 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 text-center">
-                      {/* Step number */}
-                      <span className="text-xs font-black uppercase tracking-widest text-neutral-300 dark:text-neutral-700 mb-4 block">
-                        Step {i + 1}
-                      </span>
-                      {/* Icon */}
-                      <div
-                        className={`inline-flex items-center justify-center w-16 h-16 ${step.bgLight} ${step.bgDark} rounded-2xl mb-5`}
-                      >
-                        <Icon className={`w-7 h-7 ${step.textColor}`} />
-                      </div>
-                      <h3 className="text-xl font-bold text-neutral-900 dark:text-white mb-2">
-                        {step.title}
-                      </h3>
-                      <p className="text-sm text-neutral-500 dark:text-neutral-400 font-medium leading-relaxed">
-                        {step.description}
-                      </p>
+                <article
+                  key={item.step}
+                  className="bg-card rounded-2xl p-6 sm:p-7 border border-border shadow-xs space-y-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                      <Icon className="w-5 h-5" aria-hidden="true" />
                     </div>
+                    <span className="font-mono text-xs font-bold text-muted-foreground">
+                      STEP {item.step}
+                    </span>
                   </div>
-                </StaggerItem>
+                  <h3 className="text-lg font-bold text-foreground">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {item.description}
+                  </p>
+                </article>
               );
             })}
-          </StaggerContainer>
+          </div>
         </div>
       </section>
 
-      {/* ── Features Grid Section ────────────────────────────────────────── */}
-      <section id="features" className="py-16 sm:py-24 md:py-32 px-4 sm:px-6">
-        <div className="max-w-6xl mx-auto">
-          <FadeInView className="text-center mb-10 sm:mb-16">
-            <span className="text-xs sm:text-sm font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
-              Capabilities
-            </span>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold text-neutral-900 dark:text-white tracking-tight mt-3">
-              Everything You Need
+      {/* Studio Capabilities */}
+      <section
+        id="features"
+        className="py-16 sm:py-24 px-4 sm:px-6 scroll-mt-16"
+      >
+        <div className="max-w-6xl mx-auto space-y-12">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <h2 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-foreground tracking-tight text-balance">
+              Engineered for Biometric &amp; Print Precision
             </h2>
-            <p className="text-sm sm:text-lg text-neutral-500 dark:text-neutral-400 font-medium mt-3 sm:mt-4 max-w-xl mx-auto">
-              From background removal to print-ready passport sheets — all tools in one place.
+            <p className="text-sm sm:text-base text-muted-foreground font-medium">
+              Every dimension, background swatch, and export container respects
+              consular specifications.
             </p>
-          </FadeInView>
+          </div>
 
-          <StaggerContainer
-            staggerDelay={0.1}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6"
-          >
-            {FEATURES.map((feature) => {
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {STUDIO_CAPABILITIES.map((feature) => {
               const Icon = feature.icon;
               return (
-                <StaggerItem key={feature.title}>
-                  <div className="group bg-white dark:bg-neutral-900 rounded-2xl p-6 border border-neutral-200/60 dark:border-neutral-800 shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 h-full">
-                    <div className="w-12 h-12 bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-blue-950/40 dark:to-indigo-950/40 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300">
-                      <Icon className="w-6 h-6 text-blue-600 dark:text-blue-400" />
-                    </div>
-                    <h3 className="text-base font-bold text-neutral-900 dark:text-white mb-1.5">
-                      {feature.title}
-                    </h3>
-                    <p className="text-sm text-neutral-500 dark:text-neutral-400 font-medium leading-relaxed">
-                      {feature.description}
-                    </p>
+                <article
+                  key={feature.title}
+                  className="bg-card rounded-2xl p-6 border border-border shadow-xs space-y-3"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                    <Icon className="w-5 h-5" aria-hidden="true" />
                   </div>
-                </StaggerItem>
+                  <h3 className="text-base font-bold text-foreground">
+                    {feature.title}
+                  </h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {feature.description}
+                  </p>
+                </article>
               );
             })}
-          </StaggerContainer>
+          </div>
         </div>
       </section>
 
-      {/* ── Stats / Trust Bar ────────────────────────────────────────────── */}
-      <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600">
-        <FadeInView>
-          <div className="max-w-5xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-8 text-center">
-            {STATS.map((stat) => (
-              <div key={stat.label}>
-                <p className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight">
-                  {stat.value}
-                </p>
-                <p className="text-sm text-blue-100 font-medium mt-1">
-                  {stat.label}
+      {/* Supported Standards Table */}
+      <section className="py-14 sm:py-20 px-4 sm:px-6 bg-muted/35 border-y border-border">
+        <div className="max-w-6xl mx-auto space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
+                Pre-Calibrated Country Specifications
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Plus custom dimensions (`15–120 mm`) for ID badges, school
+                cards, and local permits.
+              </p>
+            </div>
+            <Link
+              href="/upload"
+              className={cn(
+                buttonVariants({ variant: "outline" }),
+                "h-10 px-4 rounded-xl text-xs font-semibold self-start sm:self-auto"
+              )}
+            >
+              Start With Any Preset
+              <ArrowRight className="w-3.5 h-3.5 ml-1.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/50 text-muted-foreground">
+                  <th className="py-3 px-4 font-bold">Country / Document</th>
+                  <th className="py-3 px-4 font-bold">Print Size</th>
+                  <th className="py-3 px-4 font-bold">Head Ratio</th>
+                  <th className="py-3 px-4 font-bold">Digital Portal Spec</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {COUNTRY_PRESETS.slice(0, 7).map((preset) => (
+                  <tr key={preset.id} className="hover:bg-muted/25">
+                    <td className="py-3 px-4 font-semibold text-foreground whitespace-nowrap">
+                      <span aria-hidden="true" className="mr-2">
+                        {preset.flagEmoji}
+                      </span>
+                      {preset.country} — {preset.document}
+                    </td>
+                    <td className="py-3 px-4 font-mono tabular-nums text-muted-foreground whitespace-nowrap">
+                      {preset.widthMm} &times; {preset.heightMm} mm
+                    </td>
+                    <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
+                      {preset.biometric.headMinPct}–{preset.biometric.headMaxPct}%
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                      {preset.digitalSpec.widthPx}&times;
+                      {preset.digitalSpec.heightPx} px (&le;{" "}
+                      {preset.digitalSpec.maxKb} KB)
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      {/* Printing & Cutting Guide */}
+      <section
+        id="printing-guide"
+        className="py-16 sm:py-24 px-4 sm:px-6 scroll-mt-16"
+      >
+        <div className="max-w-5xl mx-auto space-y-10">
+          <div className="text-center max-w-2xl mx-auto space-y-2.5">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
+              Print Without Auto-Scaling Errors
+            </h2>
+            <p className="text-sm sm:text-base text-muted-foreground">
+              The #1 reason DIY passport photos fail is printer scaling. Follow
+              these three checks for 100% accurate sizing.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {PRINT_TIPS.map((tip) => (
+              <div
+                key={tip.title}
+                className="p-6 rounded-2xl border border-border bg-card space-y-2.5"
+              >
+                <h3 className="text-sm font-bold text-foreground">
+                  {tip.title}
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                  {tip.detail}
                 </p>
               </div>
             ))}
           </div>
-        </FadeInView>
-      </section>
 
-      {/* ── Final CTA Section ────────────────────────────────────────────── */}
-      <section className="py-16 sm:py-24 md:py-32 px-4 sm:px-6">
-        <FadeInView>
-          <div className="max-w-3xl mx-auto text-center space-y-8">
-            <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold text-neutral-900 dark:text-white tracking-tight">
-              Ready to Create{" "}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-indigo-600">
-                Perfect Photos?
-              </span>
+          <div className="rounded-3xl bg-primary/8 border border-primary/20 p-6 sm:p-10 text-center space-y-5">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
+              Ready to Format Your Portrait?
             </h2>
-            <p className="text-base sm:text-lg text-neutral-500 dark:text-neutral-400 font-medium max-w-lg mx-auto">
-              Upload your photo and get professional results in seconds. Free, private, and instant.
+            <p className="text-sm sm:text-base text-muted-foreground max-w-lg mx-auto">
+              Upload a photo or test the workflow immediately with our built-in
+              sample portrait.
             </p>
-            <Link href="/upload">
-              <Button className="w-full sm:w-auto h-12 sm:h-14 px-10 text-base font-semibold rounded-full shadow-lg shadow-blue-500/20 hover:shadow-xl hover:-translate-y-0.5 transition-all bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white">
-                Get Started — Free
-                <ArrowRight className="w-5 h-5 ml-2" />
-              </Button>
+            <Link
+              href="/upload"
+              className={cn(
+                buttonVariants({ variant: "default" }),
+                "w-full sm:w-auto h-12 px-8 rounded-xl text-sm font-bold shadow-md"
+              )}
+            >
+              Open Photo Studio
+              <ArrowRight className="w-4 h-4 ml-2" aria-hidden="true" />
             </Link>
           </div>
-        </FadeInView>
+        </div>
       </section>
     </main>
   );
